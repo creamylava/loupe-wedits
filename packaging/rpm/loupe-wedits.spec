@@ -1,6 +1,6 @@
 Name:           loupe-wedits
 Version:        51.2
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        GNOME Image Viewer (Loupe) fork with Adjust, Markup, Color, and Export tools
 
 License:        GPL-3.0-or-later
@@ -62,5 +62,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.LoupeWedits
 %{_datadir}/metainfo/org.gnome.LoupeWedits.metainfo.xml
 
 %changelog
+* Fri Dec 25 2026 Loupe WEdits Contributors - 51.2-2
+- Set display application name back to Image Viewer (keep loupe-wedits as package name)
+
 * Fri Dec 25 2026 Loupe WEdits Contributors - 51.2-1
 - Initial RPM package for loupe-wedits 51.2

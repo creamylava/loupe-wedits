@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Loupe WEdits
+Name=Image Viewer
 Comment=View, edit, adjust, and annotate images
 Exec=@BIN_NAME@ %U
 Icon=@APP_ID@
