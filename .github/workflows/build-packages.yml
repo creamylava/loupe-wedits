@@ -25,35 +25,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder
 
-      - name: Add Flathub & GNOME Nightly remotes
+      - name: Add Flathub remote
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak remote-add --user --if-not-exists gnome-nightly https://nightly.gnome.org/gnome-nightly.flatpakrepo
 
-      - name: Install GNOME SDK & extensions
+      - name: Install GNOME 51 SDK & extensions
         run: |
-          flatpak install --user -y --noninteractive gnome-nightly \
-            org.gnome.Platform//master \
-            org.gnome.Sdk//master
-          EXT_VER=$(flatpak info --user --show-metadata org.gnome.Sdk//master \
-            | awk -F= '/^versions=/{print $2}' | tr ';' '\n' | grep -E '^[0-9]{2}\.[0-9]{2}' | sort -V | tail -n1 || true)
-          if [ -z "$EXT_VER" ]; then
-            EXT_VER=$(flatpak info --user --show-metadata org.gnome.Sdk//master \
-              | awk -F= '/^version=/{print $2}' | grep -E '^[0-9]{2}\.[0-9]{2}' | head -n1 || true)
-          fi
-          echo "Using Freedesktop SDK extension branch: ${EXT_VER:-auto}"
-          if [ -n "$EXT_VER" ]; then
-            flatpak install --user -y --noninteractive flathub \
-              "org.freedesktop.Sdk.Extension.rust-stable//${EXT_VER}" \
-              "org.freedesktop.Sdk.Extension.llvm22//${EXT_VER}" \
-              || flatpak install --user -y --noninteractive flathub \
-              org.freedesktop.Sdk.Extension.rust-stable \
-              org.freedesktop.Sdk.Extension.llvm22
-          else
-            flatpak install --user -y --noninteractive flathub \
-              org.freedesktop.Sdk.Extension.rust-stable \
-              org.freedesktop.Sdk.Extension.llvm22
-          fi
+          flatpak install --user -y --noninteractive flathub \
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.llvm22//26.08
 
       - name: Build Flatpak bundle
         run: |
