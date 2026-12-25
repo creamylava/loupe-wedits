@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Flatpak & flatpak-builder
         run: |
@@ -27,30 +27,43 @@ jobs:
 
       - name: Add Flathub & GNOME Nightly remotes
         run: |
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak remote-add --if-not-exists gnome-nightly https://nightly.gnome.org/gnome-nightly.flatpakrepo
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --user --if-not-exists gnome-nightly https://nightly.gnome.org/gnome-nightly.flatpakrepo
 
       - name: Install GNOME SDK & extensions
         run: |
-          flatpak install -y --noninteractive gnome-nightly \
+          flatpak install --user -y --noninteractive gnome-nightly \
             org.gnome.Platform//master \
             org.gnome.Sdk//master
-          flatpak install -y --noninteractive flathub \
-            org.freedesktop.Sdk.Extension.rust-stable//25.08 \
-            org.freedesktop.Sdk.Extension.llvm22//25.08 \
-            || flatpak install -y --noninteractive gnome-nightly \
-            org.freedesktop.Sdk.Extension.rust-stable \
-            org.freedesktop.Sdk.Extension.llvm22
+          EXT_VER=$(flatpak info --user --show-metadata org.gnome.Sdk//master \
+            | awk -F= '/^versions=/{print $2}' | tr ';' '\n' | grep -E '^[0-9]{2}\.[0-9]{2}' | sort -V | tail -n1 || true)
+          if [ -z "$EXT_VER" ]; then
+            EXT_VER=$(flatpak info --user --show-metadata org.gnome.Sdk//master \
+              | awk -F= '/^version=/{print $2}' | grep -E '^[0-9]{2}\.[0-9]{2}' | head -n1 || true)
+          fi
+          echo "Using Freedesktop SDK extension branch: ${EXT_VER:-auto}"
+          if [ -n "$EXT_VER" ]; then
+            flatpak install --user -y --noninteractive flathub \
+              "org.freedesktop.Sdk.Extension.rust-stable//${EXT_VER}" \
+              "org.freedesktop.Sdk.Extension.llvm22//${EXT_VER}" \
+              || flatpak install --user -y --noninteractive flathub \
+              org.freedesktop.Sdk.Extension.rust-stable \
+              org.freedesktop.Sdk.Extension.llvm22
+          else
+            flatpak install --user -y --noninteractive flathub \
+              org.freedesktop.Sdk.Extension.rust-stable \
+              org.freedesktop.Sdk.Extension.llvm22
+          fi
 
       - name: Build Flatpak bundle
         run: |
-          flatpak-builder --force-clean --repo=flatpak-repo build-flatpak \
+          flatpak-builder --user --force-clean --repo=flatpak-repo build-flatpak \
             build-aux/flatpak/org.gnome.LoupeWedits.json
           mkdir -p dist
           flatpak build-bundle flatpak-repo dist/loupe-wedits.flatpak org.gnome.LoupeWedits
 
       - name: Upload Flatpak artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: loupe-wedits-flatpak
           path: dist/loupe-wedits.flatpak
@@ -70,11 +83,12 @@ jobs:
             libseccomp-devel cairo-devel cairo-gobject-devel pango-devel
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build RPM package
         run: |
           VERSION=51.2
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p "$HOME/rpmbuild"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} dist
           git archive --format=tar.gz --prefix="loupe-wedits-${VERSION}/" HEAD \
             > "$HOME/rpmbuild/SOURCES/loupe-wedits-${VERSION}.tar.gz"
@@ -84,7 +98,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload RPM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: loupe-wedits-rpm
           path: dist/*.rpm
@@ -96,16 +110,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Flatpak artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loupe-wedits-flatpak
           path: dist
 
       - name: Download RPM artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: loupe-wedits-rpm
           path: dist
