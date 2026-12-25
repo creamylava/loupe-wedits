@@ -1,0 +1,123 @@
+name: Build Packages (Flatpak & Fedora RPM)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  flatpak:
+    name: Build Flatpak
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak & flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+
+      - name: Add Flathub & GNOME Nightly remotes
+        run: |
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --if-not-exists gnome-nightly https://nightly.gnome.org/gnome-nightly.flatpakrepo
+
+      - name: Install GNOME SDK & extensions
+        run: |
+          flatpak install -y --noninteractive gnome-nightly \
+            org.gnome.Platform//master \
+            org.gnome.Sdk//master
+          flatpak install -y --noninteractive flathub \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+            org.freedesktop.Sdk.Extension.llvm22//25.08 \
+            || flatpak install -y --noninteractive gnome-nightly \
+            org.freedesktop.Sdk.Extension.rust-stable \
+            org.freedesktop.Sdk.Extension.llvm22
+
+      - name: Build Flatpak bundle
+        run: |
+          flatpak-builder --force-clean --repo=flatpak-repo build-flatpak \
+            build-aux/flatpak/org.gnome.LoupeWedits.json
+          mkdir -p dist
+          flatpak build-bundle flatpak-repo dist/loupe-wedits.flatpak org.gnome.LoupeWedits
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: loupe-wedits-flatpak
+          path: dist/loupe-wedits.flatpak
+
+  rpm:
+    name: Build Fedora RPM
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y \
+            git rpm-build rpmdevtools meson ninja-build cargo rust gcc pkg-config \
+            itstool gettext desktop-file-utils libappstream-glib \
+            gtk4-devel libadwaita-devel libgweather-devel glycin-devel \
+            libseccomp-devel cairo-devel cairo-gobject-devel pango-devel
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build RPM package
+        run: |
+          VERSION=51.2
+          mkdir -p "$HOME/rpmbuild"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} dist
+          git archive --format=tar.gz --prefix="loupe-wedits-${VERSION}/" HEAD \
+            > "$HOME/rpmbuild/SOURCES/loupe-wedits-${VERSION}.tar.gz"
+          cp packaging/rpm/loupe-wedits.spec "$HOME/rpmbuild/SPECS/"
+          rpmbuild -ba "$HOME/rpmbuild/SPECS/loupe-wedits.spec"
+          cp "$HOME/rpmbuild"/RPMS/*/*.rpm dist/
+          ls -lh dist/
+
+      - name: Upload RPM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: loupe-wedits-rpm
+          path: dist/*.rpm
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [flatpak, rpm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Flatpak artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: loupe-wedits-flatpak
+          path: dist
+
+      - name: Download RPM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: loupe-wedits-rpm
+          path: dist
+
+      - name: Copy Arch PKGBUILD
+        run: cp packaging/arch/PKGBUILD dist/PKGBUILD
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/loupe-wedits.flatpak
+            dist/*.rpm
+            dist/PKGBUILD

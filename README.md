@@ -38,6 +38,25 @@ Loupe WEdits keeps Loupe's fast GPU rendering and sandboxed `glycin` decoding, a
 - **Export… dialog** (in the **Save** menu): resize by Width × Height (with Lock Aspect Ratio) or `25%–200%` scale chips, convert format (`PNG`, `JPEG`, `WebP`, `TIFF`, `BMP`), adjust quality, and view live estimated file size
 - Geometric-only edits keep Loupe's fast `glycin::Editor::apply_complete` path; straightening, color, markup, redaction, and export options render at full resolution via Cairo + `glycin::Creator`
 
+## Install Options
+
+Prebuilt packages (`.flatpak` and Fedora `.rpm`) are built automatically via [GitHub Actions](.github/workflows/build-packages.yml) on every push to `main` and attached to Releases on `v*` tags:
+
+- **Flatpak (all Linux distros):**
+  ```bash
+  flatpak install --user loupe-wedits.flatpak
+  flatpak run org.gnome.LoupeWedits
+  ```
+- **Fedora RPM:**
+  ```bash
+  sudo dnf install ./loupe-wedits-*.rpm
+  ```
+- **Arch Linux (`PKGBUILD`):**
+  ```bash
+  cd packaging/arch
+  makepkg -si
+  ```
+
 ## Building & Installing (Fedora)
 
 ### Prerequisites

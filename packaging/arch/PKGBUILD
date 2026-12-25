@@ -1,0 +1,40 @@
+# Maintainer: Shivam Kumar <heyshiivam556@gmail.com>
+pkgname=loupe-wedits
+pkgver=51.2
+pkgrel=1
+pkgdesc='GNOME Image Viewer (Loupe) fork with Adjust, Markup, Color, and Export tools'
+arch=('x86_64' 'aarch64')
+url='https://github.com/creamylava/loupe-wedits'
+license=('GPL-3.0-or-later')
+depends=(
+  'cairo'
+  'glib2'
+  'glycin'
+  'gtk4'
+  'hicolor-icon-theme'
+  'libadwaita'
+  'libgweather-4'
+  'libseccomp'
+  'pango'
+)
+makedepends=(
+  'cargo'
+  'gettext'
+  'git'
+  'itstool'
+  'meson'
+  'ninja'
+  'rust'
+)
+source=("${pkgname}::git+https://github.com/creamylava/loupe-wedits.git#branch=main")
+sha256sums=('SKIP')
+
+build() {
+  arch-meson "${pkgname}" build -Dprofile=release -Dx11=disabled
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "${pkgdir}"
+  install -Dm644 "${srcdir}/${pkgname}/COPYING.md" "${pkgdir}/usr/share/licenses/${pkgname}/COPYING.md"
+}
