@@ -118,10 +118,69 @@ impl WidgetImpl for imp::LpImage {
 
         // Don't use current frame buffer if it empty during an image reload
         let frame_buffer = self.active_frame_buffer();
+        let compare_original = self.compare_original.get();
+        let color = self.color_adjustments.borrow().clone();
+        let apply_color = !compare_original && !color.is_default();
+        let use_tonal_cache = apply_color
+            && color.has_spatial_or_tonal_ops()
+            && self.tonal_cache.borrow().is_some();
 
-        if self.operations.borrow().is_some() {
+        let render_base = |target: &gtk::Snapshot| {
+            if use_tonal_cache {
+                if let Some(tex) = self.tonal_cache.borrow().as_ref() {
+                    let (ow, oh) = self.original_dimensions();
+                    let rect = graphene::Rect::new(
+                        0.,
+                        0.,
+                        (ow as f64 * applicable_zoom) as f32,
+                        (oh as f64 * applicable_zoom) as f32,
+                    );
+                    target.append_scaled_texture(tex, gsk::ScalingFilter::Linear, &rect);
+                    return;
+                }
+            }
+            frame_buffer.add_to_snapshot(target, applicable_zoom, &render_options);
+        };
+
+        let pushed_matrix = if apply_color && color.has_matrix_ops() {
+            let (mat, offset) = color.graphene_color_matrix();
+            snapshot.push_color_matrix(&mat, &offset);
+            true
+        } else {
+            false
+        };
+
+        // Live freeform straightening preview with auto-zoom so corners stay filled.
+        let straighten = if compare_original {
+            0.0
+        } else {
+            self.straighten_deg.get()
+        };
+        let pushed_straighten = if straighten.abs() >= 0.05 && display_width > 1.0 && display_height > 1.0 {
+            let bounds = graphene::Rect::new(0., 0., display_width as f32, display_height as f32);
+            snapshot.push_clip(&bounds);
+            let rad = straighten.to_radians();
+            let scale = (rad.cos().abs() + rad.sin().abs() * (display_height / display_width))
+                .max(rad.cos().abs() + rad.sin().abs() * (display_width / display_height));
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(
+                display_width as f32 * 0.5,
+                display_height as f32 * 0.5,
+            ));
+            snapshot.rotate(straighten as f32);
+            snapshot.scale(scale as f32, scale as f32);
+            snapshot.translate(&graphene::Point::new(
+                -(display_width as f32) * 0.5,
+                -(display_height as f32) * 0.5,
+            ));
+            true
+        } else {
+            false
+        };
+
+        if !compare_original && self.operations.borrow().is_some() {
             let tmp_snapshot = gtk::Snapshot::new();
-            frame_buffer.add_to_snapshot(&tmp_snapshot, applicable_zoom, &render_options);
+            render_base(&tmp_snapshot);
             if let Some(node) = tmp_snapshot.to_node() {
                 if let Err(err) = self.apply_operations(node, snapshot) {
                     tracing::error!("Failed to apply operations to node: {err}");
@@ -138,7 +197,35 @@ impl WidgetImpl for imp::LpImage {
                 applicable_zoom,
             );
 
-            frame_buffer.add_to_snapshot(snapshot, applicable_zoom, &render_options);
+            render_base(snapshot);
+        }
+
+        if pushed_straighten {
+            snapshot.restore();
+            snapshot.pop();
+        }
+
+        if pushed_matrix {
+            snapshot.pop();
+        }
+
+        // Smooth radial vignette overlay clipped to displayed image bounds.
+        if apply_color && color.vignette >= 1e-4 {
+            let w = display_width as f32;
+            let h = display_height as f32;
+            let cx = w * 0.5;
+            let cy = h * 0.5;
+            let r = (cx * cx + cy * cy).sqrt().max(1.0);
+            let strength = (color.vignette * 0.78).clamp(0.0, 0.95);
+            let stops = [
+                gsk::ColorStop::new(0.0, gdk::RGBA::new(0., 0., 0., 0.)),
+                gsk::ColorStop::new(0.42, gdk::RGBA::new(0., 0., 0., 0.)),
+                gsk::ColorStop::new(1.0, gdk::RGBA::new(0., 0., 0., strength)),
+            ];
+            let bounds = graphene::Rect::new(0., 0., w, h);
+            snapshot.push_clip(&bounds);
+            snapshot.append_radial_gradient(&bounds, &graphene::Point::new(cx, cy), r, r, 0., 1., &stops);
+            snapshot.pop();
         }
 
         snapshot.restore();

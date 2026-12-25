@@ -1,3 +1,90 @@
 .saving-overlay {
   background: rgba(25, 25, 25, 0.8);
 }
+
+/* Edit sidebar mode switcher */
+.edit-mode-tabs {
+  margin: 12px 12px 4px 12px;
+}
+
+.edit-mode-tabs togglebutton {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* Circular markup color swatches */
+.markup-swatch {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.markup-swatch:hover {
+  transform: scale(1.1);
+}
+
+.markup-swatch.active-swatch {
+  border-color: white;
+  box-shadow: 0 0 0 2px var(--accent-bg-color);
+  transform: scale(1.08);
+}
+
+/* Compact vertical Windows-style Markup rail on right edge (icon width only) */
+.markup-compact-rail {
+  padding: 6px 4px;
+  background-color: var(--headerbar-bg-color);
+  border-left: 1px solid var(--border-color);
+}
+
+.markup-compact-rail button,
+.markup-compact-rail togglebutton {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 7px;
+}
+
+.edit-expanded-sidebar {
+  min-width: 288px;
+  border-left: 1px solid var(--border-color);
+  background-color: var(--window-bg-color);
+}
+
+.preset-chip {
+  padding: 4px 10px;
+  font-size: 0.88em;
+  border-radius: 999px;
+}
+
+.markup-sidebar-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.markup-color-dot {
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+}
+
+.color-value-label {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84em;
+  min-width: 44px;
+}
+
+.picker-preview-chip {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.picker-hex-badge {
+  font-family: monospace;
+  font-size: 0.9em;
+}

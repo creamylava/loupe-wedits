@@ -17,7 +17,8 @@
 
 //! Shows an resizable cropping selection
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -26,12 +27,14 @@ use adw::{glib, gtk};
 use glycin::{Operation, Operations};
 
 use crate::deps::*;
+use crate::editing::color::ColorAdjustments;
 use crate::editing::preview::EditingError;
 use crate::util::ErrorType;
 use crate::util::gettext::*;
 use crate::util::root::ParentWindow;
 use crate::widgets::LpImage;
-use crate::widgets::edit::LpEditCropSelection;
+use crate::widgets::edit::sidebar_panels::{build_color_widgets, build_markup_widgets};
+use crate::widgets::edit::{LpEditCropSelection, LpEditMarkupOverlay};
 
 /// Aspect ratio modes that can be selected
 #[derive(Debug, Clone, Copy, Default, glib::Enum, glib::Variant)]
@@ -63,22 +66,54 @@ pub enum LpOrientation {
 mod imp {
     use super::*;
 
-    #[derive(Debug, Default, gtk::CompositeTemplate, glib::Properties)]
+    #[derive(Default, gtk::CompositeTemplate, glib::Properties)]
     #[properties(wrapper_type = super::LpEditCrop)]
     #[template(file = "crop.ui")]
     pub struct LpEditCrop {
         #[template_child]
         pub(super) image: TemplateChild<LpImage>,
         #[template_child]
+        pub(super) markup_overlay: TemplateChild<LpEditMarkupOverlay>,
+        #[template_child]
         pub(super) selection: TemplateChild<LpEditCropSelection>,
         #[template_child]
         aspect_ratio_buttons: TemplateChild<gtk::Widget>,
+        #[template_child]
+        sidebar_shell_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        sidebar_tabs: TemplateChild<gtk::Stack>,
+        #[template_child]
+        tab_adjust_btn: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
+        tab_markup_btn: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
+        tab_color_btn: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
+        straighten_host: TemplateChild<gtk::Box>,
+        #[template_child]
+        markup_tab_host: TemplateChild<gtk::Box>,
+        #[template_child]
+        color_tab_host: TemplateChild<gtk::Box>,
+        #[template_child]
+        markup_compact_host: TemplateChild<gtk::Box>,
+
+        switching_tab: Cell<bool>,
+        straighten_adj: RefCell<Option<gtk::Adjustment>>,
+        get_color_adjustments: RefCell<Option<Rc<dyn Fn() -> ColorAdjustments>>>,
+        reset_color_fn: RefCell<Option<Rc<dyn Fn()>>>,
+        reset_markup_fn: RefCell<Option<Rc<dyn Fn()>>>,
 
         #[property(get, construct_only)]
         original_image: OnceCell<LpImage>,
 
         #[property(get, set)]
         child: OnceCell<gtk::Widget>,
+    }
+
+    impl std::fmt::Debug for LpEditCrop {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("LpEditCrop").finish_non_exhaustive()
+        }
     }
 
     #[glib::object_subclass]
@@ -88,6 +123,7 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            LpEditMarkupOverlay::ensure_type();
             Self::bind_template(klass);
 
             klass.install_action("edit-crop.mirror-horizontally", None, |obj, _, _| {
@@ -108,6 +144,31 @@ mod imp {
             klass.install_action("edit-crop.apply-crop", None, |obj, _, _| {
                 obj.imp().apply_crop()
             });
+            klass.install_action("edit-crop.markup-undo", None, |obj, _, _| {
+                obj.imp().markup_overlay.undo();
+            });
+            klass.install_action("edit-crop.markup-redo", None, |obj, _, _| {
+                obj.imp().markup_overlay.redo();
+            });
+
+            klass.add_shortcut(
+                &gtk::Shortcut::builder()
+                    .action(&gtk::NamedAction::new("edit-crop.markup-undo"))
+                    .trigger(&gtk::KeyvalTrigger::new(
+                        gdk::Key::z,
+                        gdk::ModifierType::CONTROL_MASK,
+                    ))
+                    .build(),
+            );
+            klass.add_shortcut(
+                &gtk::Shortcut::builder()
+                    .action(&gtk::NamedAction::new("edit-crop.markup-redo"))
+                    .trigger(&gtk::KeyvalTrigger::new(
+                        gdk::Key::z,
+                        gdk::ModifierType::CONTROL_MASK.union(gdk::ModifierType::SHIFT_MASK),
+                    ))
+                    .build(),
+            );
 
             klass.add_shortcut(
                 &gtk::Shortcut::builder()
@@ -207,6 +268,162 @@ mod imp {
                     obj.imp().asepect_ratio_orientation_changed();
                 }
             ));
+
+            // Wire Markup overlay & Color / Markup sidebar panels
+            self.markup_overlay.set_image(&self.image);
+
+            let markup_widgets = build_markup_widgets(
+                &self.markup_overlay,
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    move |collapsed| {
+                        obj.imp().set_markup_compact(collapsed);
+                    }
+                ),
+            );
+            self.markup_tab_host.append(&markup_widgets.expanded_page);
+            self.markup_compact_host.append(&markup_widgets.compact_rail);
+            self.reset_markup_fn
+                .replace(Some(markup_widgets.reset_fn));
+
+            // Wire Straighten (-45° ..= +45°) slider + Rule-of-Thirds grid toggle in Adjust tab
+            let straighten_adj = gtk::Adjustment::new(0.0, -45.0, 45.0, 0.5, 5.0, 0.0);
+            let straighten_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&straighten_adj));
+            straighten_scale.set_draw_value(false);
+            straighten_scale.set_hexpand(true);
+            straighten_scale.add_mark(0.0, gtk::PositionType::Bottom, None);
+
+            let straighten_lbl = gtk::Label::new(Some("0.0°"));
+            straighten_lbl.add_css_class("color-value-label");
+            straighten_lbl.add_css_class("dimmed");
+            straighten_lbl.set_xalign(1.0);
+            let reset_s_click = gtk::GestureClick::new();
+            reset_s_click.set_button(1);
+            reset_s_click.connect_pressed(glib::clone!(
+                #[weak]
+                straighten_adj,
+                move |_, n_press, _, _| {
+                    if n_press == 2 {
+                        straighten_adj.set_value(0.0);
+                    }
+                }
+            ));
+            straighten_lbl.add_controller(reset_s_click);
+
+            let s_top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let s_title = gtk::Label::new(Some("Angle"));
+            s_title.set_xalign(0.0);
+            s_title.set_hexpand(true);
+            s_top.append(&s_title);
+            s_top.append(&straighten_lbl);
+
+            let grid_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let grid_lbl = gtk::Label::new(Some("Rule of Thirds Grid"));
+            grid_lbl.set_xalign(0.0);
+            grid_lbl.set_hexpand(true);
+            let grid_switch = gtk::Switch::new();
+            grid_switch.connect_state_set(glib::clone!(
+                #[weak]
+                obj,
+                #[upgrade_or]
+                glib::Propagation::Proceed,
+                move |_, active| {
+                    obj.imp().markup_overlay.set_show_grid(active);
+                    glib::Propagation::Proceed
+                }
+            ));
+            grid_row.append(&grid_lbl);
+            grid_row.append(&grid_switch);
+
+            straighten_adj.connect_value_changed(glib::clone!(
+                #[weak]
+                obj,
+                #[weak]
+                straighten_lbl,
+                #[weak]
+                grid_switch,
+                move |adj| {
+                    let deg = adj.value();
+                    straighten_lbl.set_label(&format!("{deg:+.1}°"));
+                    obj.imp().image.set_straighten_deg(deg);
+                    obj.imp().markup_overlay.invalidate_redact_cache();
+                    if deg.abs() >= 0.05 {
+                        obj.imp().markup_overlay.set_show_grid(true);
+                    } else if !grid_switch.is_active() {
+                        obj.imp().markup_overlay.set_show_grid(false);
+                    }
+                    if obj.root().is_some() {
+                        obj.edit_window().refresh_save_state();
+                    }
+                }
+            ));
+
+            self.straighten_host.append(&s_top);
+            self.straighten_host.append(&straighten_scale);
+            self.straighten_host.append(&grid_row);
+            self.straighten_adj.replace(Some(straighten_adj));
+
+            let color_widgets = build_color_widgets(
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    move |adjustments| {
+                        obj.imp().image.set_color_adjustments(adjustments);
+                        obj.imp().markup_overlay.invalidate_redact_cache();
+                        if obj.root().is_some() {
+                            obj.edit_window().refresh_save_state();
+                        }
+                    }
+                ),
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    move |compare| {
+                        obj.imp().image.set_compare_original(compare);
+                        obj.imp().markup_overlay.set_compare_original(compare);
+                    }
+                ),
+            );
+            self.color_tab_host.append(&color_widgets.page);
+            self.get_color_adjustments
+                .replace(Some(color_widgets.get_adjustments));
+            self.reset_color_fn.replace(Some(color_widgets.reset_fn));
+
+            self.markup_overlay.connect_state_changed(glib::clone!(
+                #[weak]
+                obj,
+                move |_| {
+                    if obj.root().is_some() {
+                        obj.edit_window().refresh_save_state();
+                    }
+                }
+            ));
+
+            // Wire top 3-tab switcher (Adjust | Markup | Color)
+            for (btn, tab_name) in [
+                (&*self.tab_adjust_btn, "adjust"),
+                (&*self.tab_markup_btn, "markup"),
+                (&*self.tab_color_btn, "color"),
+            ] {
+                btn.connect_toggled(glib::clone!(
+                    #[weak]
+                    obj,
+                    move |b| {
+                        let imp = obj.imp();
+                        if imp.switching_tab.get() {
+                            return;
+                        }
+                        if b.is_active() {
+                            imp.switch_sidebar_tab(tab_name);
+                        } else {
+                            imp.switching_tab.set(true);
+                            b.set_active(true);
+                            imp.switching_tab.set(false);
+                        }
+                    }
+                ));
+            }
         }
 
         fn dispose(&self) {
@@ -272,6 +489,10 @@ mod imp {
 
             self.image
                 .set_operations(Some(Arc::new(Operations::new(Vec::new()))))?;
+            self.image.set_straighten_deg(0.0);
+            if let Some(adj) = self.straighten_adj.borrow().as_ref() {
+                adj.set_value(0.0);
+            }
 
             obj.edit_window().set_operations(None);
             self.reset_selection();
@@ -320,7 +541,9 @@ mod imp {
         }
 
         fn is_reset_enabled(&self) -> bool {
-            self.obj().edit_window().operations().is_some() || self.selection.cropped()
+            self.obj().edit_window().operations().is_some()
+                || self.selection.cropped()
+                || self.image.straighten_deg().abs() >= 0.05
         }
 
         fn asepect_ratio_orientation_changed(&self) {
@@ -334,6 +557,44 @@ mod imp {
                         .add_css_class("button-icons-portrait");
                 }
             }
+        }
+
+        pub(super) fn switch_sidebar_tab(&self, tab: &str) {
+            self.switching_tab.set(true);
+            self.tab_adjust_btn.set_active(tab == "adjust");
+            self.tab_markup_btn.set_active(tab == "markup");
+            self.tab_color_btn.set_active(tab == "color");
+            self.switching_tab.set(false);
+
+            self.sidebar_tabs.set_visible_child_name(tab);
+
+            // Restore full sidebar width when leaving compact Markup rail
+            if tab != "markup" {
+                self.set_markup_compact(false);
+            }
+
+            // Toggle canvas interactivity per active tab
+            let on_adjust = tab == "adjust";
+            let on_markup = tab == "markup";
+            self.selection.set_visible(on_adjust);
+            self.selection.set_can_target(on_adjust);
+            self.markup_overlay.set_interactive(on_markup);
+        }
+
+        pub(super) fn set_markup_compact(&self, compact: bool) {
+            if compact {
+                self.sidebar_shell_stack.set_visible_child_name("compact");
+            } else {
+                self.sidebar_shell_stack.set_visible_child_name("expanded");
+            }
+        }
+
+        pub(super) fn color_adjustments(&self) -> ColorAdjustments {
+            self.get_color_adjustments
+                .borrow()
+                .as_ref()
+                .map(|f| f())
+                .unwrap_or_default()
         }
     }
 }
@@ -373,5 +634,17 @@ impl LpEditCrop {
 
     pub fn image(&self) -> LpImage {
         self.imp().image.clone()
+    }
+
+    pub fn markup_overlay(&self) -> LpEditMarkupOverlay {
+        self.imp().markup_overlay.clone()
+    }
+
+    pub fn color_adjustments(&self) -> ColorAdjustments {
+        self.imp().color_adjustments()
+    }
+
+    pub fn straighten_deg(&self) -> f64 {
+        self.imp().image.straighten_deg()
     }
 }

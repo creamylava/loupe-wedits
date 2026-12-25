@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Image Viewer
-Comment=View and edit images
+Name=Loupe WEdits
+Comment=View, edit, adjust, and annotate images
 Exec=@BIN_NAME@ %U
 Icon=@APP_ID@
 DBusActivatable=true
@@ -8,6 +8,6 @@ Terminal=false
 Type=Application
 Categories=GNOME;GTK;Graphics;2DGraphics;RasterGraphics;Viewer;
 MimeType=@MIME_TYPES@
-Keywords=Picture;Graphics;Loupe;
+Keywords=Picture;Graphics;Loupe;WEdits;Edit;Markup;
 StartupNotify=true
 X-Purism-FormFactor=Workstation;Mobile;

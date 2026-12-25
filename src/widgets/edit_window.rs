@@ -43,6 +43,8 @@ mod imp {
         #[template_child]
         cancel: TemplateChild<gtk::Button>,
         #[template_child]
+        copy_image: TemplateChild<gtk::Button>,
+        #[template_child]
         pub(crate) save: TemplateChild<gtk::MenuButton>,
         #[template_child]
         saving_revealer: TemplateChild<gtk::Revealer>,
@@ -97,6 +99,18 @@ mod imp {
             klass.install_action("edit.cancel", None, move |obj, _, _| {
                 obj.imp().cancel();
             });
+
+            klass.install_action("edit.copy-image", None, |obj, _, _| {
+                glib::spawn_future_local(glib::clone!(
+                    #[weak]
+                    obj,
+                    async move { obj.imp().copy_edited_image().await }
+                ));
+            });
+
+            klass.install_action("edit.export", None, |obj, _, _| {
+                obj.imp().open_export_dialog();
+            });
         }
 
         fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
@@ -144,6 +158,14 @@ mod imp {
                 )),
                 Some(gtk::NamedAction::new("edit.cancel")),
             ));
+
+            self.shortcut_controller.add_shortcut(gtk::Shortcut::new(
+                Some(gtk::KeyvalTrigger::new(
+                    gdk::Key::C,
+                    gdk::ModifierType::CONTROL_MASK.union(gdk::ModifierType::SHIFT_MASK),
+                )),
+                Some(gtk::NamedAction::new("edit.copy-image")),
+            ));
         }
     }
 
@@ -180,6 +202,155 @@ mod imp {
                     obj.window_inspect(|w| w.show_image());
                 }
             });
+        }
+
+        async fn copy_edited_image(&self) {
+            let obj = self.obj();
+            let Some(current_file) = obj.original_image().file() else {
+                return;
+            };
+            obj.edit_crop().apply_crop();
+            let ops = obj.operations();
+            let straighten = obj.edit_crop().straighten_deg();
+            let color = obj.edit_crop().color_adjustments();
+            let markup = obj.edit_crop().markup_overlay().state();
+            let cancellable = gio::Cancellable::new();
+
+            self.copy_image.set_sensitive(false);
+            let res = crate::editing::export::render_edited_texture(
+                &current_file,
+                ops.as_deref(),
+                straighten,
+                &color,
+                &markup,
+                &cancellable,
+            )
+            .await;
+            self.copy_image.set_sensitive(true);
+
+            match res {
+                Ok(tex) => {
+                    self.copy_image.clipboard().set_texture(&tex);
+                    self.copy_image.set_icon_name("check-plain-symbolic");
+                    let btn = self.copy_image.clone();
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(1200),
+                        move || btn.set_icon_name("edit-copy-symbolic"),
+                    );
+                }
+                Err(err) => {
+                    obj.window_show_error(
+                        &gettext("Failed to copy image."),
+                        &format!("{err:#}"),
+                        ErrorType::General,
+                    );
+                }
+            }
+        }
+
+        fn open_export_dialog(&self) {
+            let obj = self.obj();
+            self.save.popdown();
+            let (w, h) = obj.edit_crop().image().image_size();
+            crate::widgets::edit::export_dialog::show_export_dialog(
+                &*obj,
+                w.max(1) as u32,
+                h.max(1) as u32,
+                glib::clone!(
+                    #[weak]
+                    obj,
+                    move |opts, ext| {
+                        glib::spawn_future_local(async move {
+                            obj.imp().save_with_export_options(opts, ext).await;
+                        });
+                    }
+                ),
+            );
+        }
+
+        async fn save_with_export_options(
+            &self,
+            options: crate::editing::export::ExportOptions,
+            ext: &str,
+        ) {
+            let obj = self.obj();
+            let Some(current_file) = obj.original_image().file() else {
+                return;
+            };
+            let file_dialog = gtk::FileDialog::new();
+            if let Some(path) = current_file.path() {
+                if let Some(stem) = path.file_stem() {
+                    let mut p = path.clone();
+                    let mut name = stem.to_os_string();
+                    name.push(" (Exported).");
+                    name.push(ext);
+                    p.set_file_name(name);
+                    file_dialog.set_initial_file(Some(&gio::File::for_path(&p)));
+                }
+            }
+            let Ok(new_file) = file_dialog.save_future(obj.try_window().as_ref()).await else {
+                return;
+            };
+            let cancellable = gio::Cancellable::new();
+            if let Some(old) = self.save_cancellable.replace(Some(cancellable.clone())) {
+                old.cancel();
+            }
+            obj.edit_crop().apply_crop();
+            self.set_saving_status(Some(gettext("Exporting Image")));
+            let fallback_mime = obj.original_image().metadata().mime_type();
+            let ops = obj.operations();
+            let straighten = obj.edit_crop().straighten_deg();
+            let color = obj.edit_crop().color_adjustments();
+            let markup = obj.edit_crop().markup_overlay().state();
+
+            let res = crate::editing::export::render_edited_bytes(
+                &current_file,
+                &new_file,
+                ops.as_deref(),
+                straighten,
+                &color,
+                &markup,
+                &options,
+                fallback_mime.as_deref(),
+                &cancellable,
+            )
+            .await;
+
+            match res {
+                Ok(data) => {
+                    self.set_saving_status(Some(gettext("Saving Image")));
+                    let save_res = gio::CancellableFuture::new(
+                        new_file.replace_contents_future(
+                            data,
+                            None,
+                            true,
+                            gio::FileCreateFlags::NONE,
+                        ),
+                        cancellable,
+                    )
+                    .await;
+                    if let Ok(Ok(_)) = save_res {
+                        self.has_unsaved_changes.replace(false);
+                        obj.window_inspect(|w| w.show_specific_image(new_file));
+                        return;
+                    }
+                    if let Ok(Err(err)) = save_res {
+                        obj.window_show_error(
+                            &gettext("Failed to Save Image"),
+                            &format!("{err:?}"),
+                            ErrorType::General,
+                        );
+                    }
+                }
+                Err(err) => {
+                    obj.window_show_error(
+                        &gettext("Failed to Export Image"),
+                        &format!("{err:#}"),
+                        ErrorType::General,
+                    );
+                }
+            }
+            self.set_saving_status(None);
         }
 
         async fn save_copy(&self) {
@@ -364,7 +535,74 @@ mod imp {
 
             obj.edit_crop().apply_crop();
 
+            let straighten = obj.edit_crop().straighten_deg();
+            let color = obj.edit_crop().color_adjustments();
+            let markup = obj.edit_crop().markup_overlay().state();
+            let needs_raster_export =
+                straighten.abs() >= 0.05 || !color.is_default() || !markup.is_empty();
+
             self.set_saving_status(Some(gettext("Editing Image")));
+
+            if needs_raster_export {
+                tracing::debug!("Exporting edited image with straighten/color/markup adjustments.");
+                let fallback_mime = obj.original_image().metadata().mime_type();
+                let ops_opt = obj.operations();
+                let export_result = crate::editing::export::render_edited_bytes(
+                    &current_file,
+                    &new_file,
+                    ops_opt.as_deref(),
+                    straighten,
+                    &color,
+                    &markup,
+                    &crate::editing::export::ExportOptions::default(),
+                    fallback_mime.as_deref(),
+                    &cancellable,
+                )
+                .await;
+
+                match export_result {
+                    Err(err) => {
+                        tracing::warn!("Failed to export edited image: {err:#}");
+                        obj.window_show_error(
+                            &gettext("Failed to edit image."),
+                            &format!("Failed to export edited image:\n\n{err:#}"),
+                            ErrorType::Loader,
+                        );
+                    }
+                    Ok(data) => {
+                        tracing::debug!("Saving exported image to '{}'", new_file.uri());
+                        self.set_saving_status(Some(gettext("Saving Image")));
+
+                        let save_result = gio::CancellableFuture::new(
+                            new_file.replace_contents_future(
+                                data,
+                                None,
+                                true,
+                                gio::FileCreateFlags::NONE,
+                            ),
+                            cancellable,
+                        )
+                        .await;
+
+                        if save_result.is_err() {
+                            tracing::debug!("Saving image canceled");
+                        } else if let Ok(Err(err)) = save_result {
+                            obj.window_show_error(
+                                &gettext("Failed to Save Image"),
+                                &format!("Failed to write file:\n\n{err:?}"),
+                                ErrorType::General,
+                            );
+                        } else {
+                            tracing::debug!("Image saved");
+                            return true;
+                        }
+                    }
+                }
+
+                self.set_saving_status(None);
+                return false;
+            }
+
             let mut editor = glycin::Editor::new(current_file);
             editor.cancellable(cancellable.clone());
 
@@ -456,6 +694,9 @@ mod imp {
                 .as_ref()
                 .is_some_and(|x| !x.operations().is_empty())
                 || obj.edit_crop().selection().cropped()
+                || obj.edit_crop().straighten_deg().abs() >= 0.05
+                || !obj.edit_crop().color_adjustments().is_default()
+                || !obj.edit_crop().markup_overlay().is_empty()
         }
 
         pub fn update_save_state(&self, force_disabled: bool) {
@@ -467,9 +708,10 @@ mod imp {
 
             let enabled = self.is_save_sensitive() && !force_disabled;
 
-            self.save.set_sensitive(enabled);
+            self.save.set_sensitive(!force_disabled);
             obj.action_set_enabled("edit.save-overwrite", enabled & self.can_trash.get());
             obj.action_set_enabled("edit.save-copy", enabled);
+            obj.action_set_enabled("edit.export", !force_disabled);
         }
     }
 }
@@ -492,6 +734,10 @@ impl LpEditWindow {
             .property("original_image", image.clone())
             .property("edit_crop", LpEditCrop::new(image))
             .build()
+    }
+
+    pub fn refresh_save_state(&self) {
+        self.imp().update_save_state(false);
     }
 
     pub fn operations(&self) -> Option<Arc<glycin::Operations>> {

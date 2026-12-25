@@ -62,16 +62,106 @@
           </lookup>
         </binding>
         <property name="content">
-          <object class="AdwOverlaySplitView">
-            <property name="sidebar-position">end</property>
-            <property name="min-sidebar-width">280</property>
-            <binding name="show-sidebar">
-              <lookup name="wide-layout" type="LpWindow">
-                <lookup name="root">LpEditCrop</lookup>
-              </lookup>
-            </binding>
-            <property name="sidebar">
-              <object class="AdwPreferencesPage">
+          <object class="GtkBox">
+            <property name="orientation">horizontal</property>
+            <child>
+              <object class="GtkOverlay">
+                <property name="hexpand">true</property>
+                <property name="vexpand">true</property>
+                <property name="margin-top">18</property>
+                <property name="margin-end">18</property>
+                <property name="margin-bottom">18</property>
+                <property name="margin-start">18</property>
+                <child>
+                  <object class="LpImage" id="image">
+                    <property name="sensitive">false</property>
+                  </object>
+                </child>
+                <child type="overlay">
+                  <object class="LpEditMarkupOverlay" id="markup_overlay">
+                  </object>
+                </child>
+                <child type="overlay">
+                  <object class="LpEditCropSelection" id="selection">
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkStack" id="sidebar_shell_stack">
+                <property name="hhomogeneous">false</property>
+                <property name="vhomogeneous">false</property>
+                <property name="hexpand">false</property>
+                <property name="transition-type">crossfade</property>
+                <property name="transition-duration">140</property>
+                <binding name="visible">
+                  <lookup name="wide-layout" type="LpWindow">
+                    <lookup name="root">LpEditCrop</lookup>
+                  </lookup>
+                </binding>
+                <child>
+                  <object class="GtkStackPage">
+                    <property name="name">expanded</property>
+                    <property name="child">
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+                        <style>
+                          <class name="edit-expanded-sidebar" />
+                        </style>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">horizontal</property>
+                            <property name="homogeneous">true</property>
+                            <style>
+                              <class name="linked" />
+                              <class name="edit-mode-tabs" />
+                            </style>
+                            <child>
+                              <object class="GtkToggleButton" id="tab_adjust_btn">
+                                <property name="active">true</property>
+                                <property name="tooltip-text" translatable="yes">Crop, Rotate &amp; Flip</property>
+                                <child>
+                                  <object class="AdwButtonContent">
+                                    <property name="icon-name">crop-symbolic</property>
+                                    <property name="label" translatable="yes">Adjust</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkToggleButton" id="tab_markup_btn">
+                                <property name="tooltip-text" translatable="yes">Draw, Annotate &amp; Color Picker</property>
+                                <child>
+                                  <object class="AdwButtonContent">
+                                    <property name="icon-name">document-edit-symbolic</property>
+                                    <property name="label" translatable="yes">Markup</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkToggleButton" id="tab_color_btn">
+                                <property name="tooltip-text" translatable="yes">Color &amp; Light Adjustments</property>
+                                <child>
+                                  <object class="AdwButtonContent">
+                                    <property name="icon-name">applications-graphics-symbolic</property>
+                                    <property name="label" translatable="yes">Color</property>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkStack" id="sidebar_tabs">
+                            <property name="vexpand">true</property>
+                            <property name="transition-type">crossfade</property>
+                            <property name="transition-duration">150</property>
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">adjust</property>
+                                <property name="child">
+                                  <object class="AdwPreferencesPage">
                 <child>
                   <object class="AdwPreferencesGroup">
                     <property name="title" translatable="yes">Aspect Ratio</property>
@@ -249,6 +339,17 @@
                 </child>
                 <child>
                   <object class="AdwPreferencesGroup">
+                    <property name="title" translatable="yes">Straighten</property>
+                    <child>
+                      <object class="GtkBox" id="straighten_host">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">6</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwPreferencesGroup">
                     <property name="title" translatable="yes">Rotate</property>
                     <child>
                       <object class="GtkGrid">
@@ -318,24 +419,51 @@
                   </object>
                 </child>
               </object>
-            </property>
-            <property name="content">
-              <object class="GtkOverlay">
-                <property name="margin-top">18</property>
-                <property name="margin-end">18</property>
-                <property name="margin-bottom">18</property>
-                <property name="margin-start">18</property>
-                <child>
-                  <object class="LpImage" id="image">
-                    <property name="sensitive">false</property>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">markup</property>
+                                <property name="child">
+                                  <object class="GtkBox" id="markup_tab_host">
+                                    <property name="orientation">vertical</property>
+                                    <property name="vexpand">true</property>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkStackPage">
+                                <property name="name">color</property>
+                                <property name="child">
+                                  <object class="GtkBox" id="color_tab_host">
+                                    <property name="orientation">vertical</property>
+                                    <property name="vexpand">true</property>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </property>
                   </object>
                 </child>
-                <child type="overlay">
-                  <object class="LpEditCropSelection" id="selection">
+                <child>
+                  <object class="GtkStackPage">
+                    <property name="name">compact</property>
+                    <property name="child">
+                      <object class="GtkBox" id="markup_compact_host">
+                        <property name="orientation">vertical</property>
+                        <property name="hexpand">false</property>
+                        <property name="vexpand">true</property>
+                      </object>
+                    </property>
                   </object>
                 </child>
               </object>
-            </property>
+            </child>
           </object>
         </property>
         <child type="bottom">

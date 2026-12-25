@@ -269,6 +269,13 @@ mod imp {
         /// Editing queue
         pub(super) editing_queue: crate::editing::Queue,
         pub(super) operations: RefCell<Option<Arc<Operations>>>,
+        pub(super) color_adjustments: RefCell<crate::editing::color::ColorAdjustments>,
+        pub(super) straighten_deg: Cell<f64>,
+        pub(super) compare_original: Cell<bool>,
+        /// Cached downscaled straight-RGBA pixels for live highlights/shadows/sharpness preview.
+        pub(super) tonal_source_rgba: RefCell<Option<(u32, u32, Vec<u8>)>>,
+        /// Processed preview texture for highlights/shadows/sharpness.
+        pub(super) tonal_cache: RefCell<Option<gdk::MemoryTexture>>,
     }
 
     #[glib::object_subclass]

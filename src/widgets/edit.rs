@@ -17,6 +17,10 @@
 
 pub mod crop;
 pub mod crop_selection;
+pub mod export_dialog;
+pub mod markup_overlay;
+pub mod sidebar_panels;
 
 pub use crop::LpEditCrop;
 pub use crop_selection::LpEditCropSelection;
+pub use markup_overlay::LpEditMarkupOverlay;
